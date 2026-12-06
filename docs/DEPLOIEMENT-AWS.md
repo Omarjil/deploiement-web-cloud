@@ -194,6 +194,17 @@ curl -I https://<IP_PUBLIQUE>.sslip.io
 
 ## Étape 8 — Créer le bucket S3 et le rôle IAM
 
+### Installer AWS CLI (si absent)
+
+```bash
+curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
+unzip awscliv2.zip
+sudo ./aws/install
+aws --version
+```
+
+> Pas besoin de `aws configure` : le rôle IAM fournira les credentials automatiquement.
+
 ### Bucket
 
 ```bash
