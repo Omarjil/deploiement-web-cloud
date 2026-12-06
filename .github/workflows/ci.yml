@@ -1,0 +1,19 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
+      - name: Construire l'image Docker
+        run: docker build -t cloud-app:test ./app
+
+      - name: Vérifier la syntaxe Python
+        run: docker run --rm cloud-app:test python -m compileall -q .

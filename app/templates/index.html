@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mini-projet 2 — Cloud</title>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; --danger:#f87171; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+    main { max-width: 820px; margin: 0 auto; padding: 2rem 1rem 4rem; }
+    h1 { margin: 0 0 .25rem; font-size: 1.8rem; }
+    h2 { margin: 0 0 1rem; font-size: 1.1rem; color: var(--accent); }
+    .subtitle { margin: 0 0 1.5rem; color: var(--muted); }
+    .card { background: var(--card); border-radius: 12px; padding: 1.25rem; margin-bottom: 1.25rem; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+    form { display: flex; gap: .5rem; flex-wrap: wrap; }
+    input[type="text"], textarea { flex: 1 1 240px; padding: .6rem .75rem; border-radius: 8px; border: 1px solid #334155; background:#0b1220; color:var(--text); }
+    textarea { min-height: 70px; resize: vertical; }
+    button { padding: .6rem 1rem; border: 0; border-radius: 8px; background: var(--accent); color:#042f2e; font-weight: 700; cursor: pointer; }
+    button.danger { background: transparent; color: var(--danger); border: 1px solid var(--danger); }
+    ul { list-style: none; padding: 0; margin: 0; }
+    .tasks li { display:flex; justify-content: space-between; gap: 1rem; padding: .85rem 0; border-bottom: 1px solid #334155; }
+    .tasks li:last-child { border-bottom: 0; }
+    .tasks .done strong { text-decoration: line-through; color: var(--muted); }
+    .tasks p { margin: .25rem 0; color: var(--muted); }
+    .tasks small { color: #64748b; }
+    .actions { display:flex; gap:.4rem; align-items:flex-start; }
+    .actions form { display: inline; }
+    .files li { padding: .35rem 0; color: var(--muted); font-family: ui-monospace, monospace; font-size: .85rem; }
+    .alert { padding: .75rem 1rem; border-radius: 8px; margin-bottom: 1rem; }
+    .alert.ok { background:#052e2b; color:#6ee7b7; }
+    .alert.err { background:#3f1d1d; color:#fca5a5; }
+    .muted { color: var(--muted); }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Gestionnaire de tâches</h1>
+    <p class="subtitle">Mini-projet 2 — AWS · FastAPI · PostgreSQL · S3</p>
+
+    {% if uploaded %}<div class="alert ok">Fichier envoyé dans S3 avec succès.</div>{% endif %}
+    {% if error %}<div class="alert err">{{ error }}</div>{% endif %}
+
+    <section class="card">
+      <h2>Nouvelle tâche</h2>
+      <form method="post" action="/tasks">
+        <input type="text" name="title" maxlength="200" placeholder="Titre de la tâche" required>
+        <textarea name="description" placeholder="Description (optionnelle)"></textarea>
+        <button type="submit">Ajouter</button>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2>Tâches ({{ tasks|length }})</h2>
+      {% if tasks %}
+      <ul class="tasks">
+        {% for task in tasks %}
+        <li class="{{ 'done' if task.done else '' }}">
+          <div>
+            <strong>{{ task.title }}</strong>
+            {% if task.description %}<p>{{ task.description }}</p>{% endif %}
+            <small>{{ task.created_at.strftime('%d/%m/%Y %H:%M') }}</small>
+          </div>
+          <div class="actions">
+            <form method="post" action="/tasks/{{ task.id }}/toggle">
+              <button type="submit" title="Basculer">{{ '↺' if task.done else '✓' }}</button>
+            </form>
+            <form method="post" action="/tasks/{{ task.id }}/delete"
+                  onsubmit="return confirm('Supprimer cette tâche ?');">
+              <button type="submit" class="danger" title="Supprimer">✕</button>
+            </form>
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="muted">Aucune tâche pour le moment.</p>
+      {% endif %}
+    </section>
+
+    <section class="card">
+      <h2>Upload vers S3</h2>
+      <form method="post" action="/upload" enctype="multipart/form-data">
+        <input type="file" name="file" required>
+        <button type="submit">Envoyer</button>
+      </form>
+      {% if files %}
+      <ul class="files">
+        {% for file in files %}<li>{{ file }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+    </section>
+  </main>
+</body>
+</html>
