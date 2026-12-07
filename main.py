@@ -167,6 +167,9 @@ async def health():
         "memory_percent": psutil.virtual_memory().percent,
         "uptime_seconds": int(time.time() - START_TIME),
         "last_latency_ms": last_latency_ms,
+        # Boolean only — never the key itself — so the UI can show whether
+        # a server-side key is configured.
+        "groq_key_configured": bool(os.environ.get("GROQ_API_KEY")),
     }
 
 
@@ -201,7 +204,9 @@ async def analyze(request: Request):
             retry_after_seconds=60,
         )
 
-    api_key = os.environ.get("GROQ_API_KEY")
+    api_key = request.headers.get("x-groq-api-key") or os.environ.get("GROQ_API_KEY")
+    # BYOK: a key sent in the X-Groq-API-Key header wins; the server .env key
+    # is the fallback. The key is never logged or echoed in any error.
     if not api_key:
         return _error(
             503,
@@ -244,6 +249,11 @@ async def analyze(request: Request):
     except httpx.TimeoutException:
         return _error(504, "Groq request timed out after 30 seconds. Please try again.")
     except httpx.RequestError:
+        return _error(502, "Could not reach Groq. Check the network and try again.")
+    except httpx.InvalidURL:
+        # httpx.InvalidURL is a plain Exception, not a RequestError, and it
+        # can be raised while building the client (e.g. a malformed proxy
+        # setting in the environment). Treat it as unreachable Groq, not a 500.
         return _error(502, "Could not reach Groq. Check the network and try again.")
 
     latency_ms = int((time.time() - started) * 1000)

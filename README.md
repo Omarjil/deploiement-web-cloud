@@ -54,6 +54,25 @@ build installs it with `--only-binary :all: --require-hashes`.
 To regenerate it after changing `requirements.in`:
 `pip-compile --generate-hashes requirements.in` (needs pip-tools).
 
+## Bring your own key (BYOK)
+
+Visitors can paste their own Groq API key in the sidebar instead of
+relying on a server-side key — that is how the demo works with no key
+configured on the server.
+
+- Type the key into the **Groq API key (BYOK)** box and click **Save**.
+  The key is stored only in that browser's `localStorage` and is sent
+  with each analysis as the `X-Groq-API-Key` header. The sidebar shows
+  "Using your key" while one is saved.
+- **Clear** removes the key from `localStorage` and empties the box.
+- The server never stores the key and never logs it. If no visitor key
+  is sent, the server falls back to its own `GROQ_API_KEY` from `.env`
+  ("Using server key"); if neither exists, `/api/analyze` returns the
+  clear 503 error above.
+- Get a free key at console.groq.com. Note the demo runs over plain
+  HTTP, so the key travels unencrypted on the network — use a key you
+  can revoke or regenerate afterwards.
+
 ## Deploy on Ubuntu 24.04, t3.micro (EC2)
 
 ```bash
