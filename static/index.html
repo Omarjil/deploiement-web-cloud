@@ -23,8 +23,12 @@
   .btn:hover { background:var(--surface2); }
   .btn.primary { background:var(--accent); border-color:var(--accent); color:#06281c; text-align:center; }
   .recent-list { display:flex; flex-direction:column; gap:2px; overflow-y:auto; max-height:220px; }
-  .recent-item { border:0; background:transparent; color:var(--muted); text-align:left; padding:7px 9px; border-radius:7px; font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .recent-row { display:flex; align-items:center; gap:2px; }
+  .recent-item { flex:1; min-width:0; border:0; background:transparent; color:var(--muted); text-align:left; padding:7px 9px; border-radius:7px; font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .recent-item:hover { background:var(--surface); color:var(--text); }
+  .recent-del { flex:0 0 auto; display:none; border:0; background:transparent; color:var(--muted); border-radius:6px; padding:6px 8px; font-size:13px; line-height:1; }
+  .recent-row:hover .recent-del, .recent-del:focus-visible { display:block; }
+  .recent-del:hover { background:#450a0a; color:#fca5a5; }
   .byok { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:11px 12px; font-size:12.5px; }
   .byok input { width:100%; background:#111013; border:1px solid var(--border); border-radius:8px; color:var(--text); padding:8px 9px; font-size:12.5px; font-family:ui-monospace,Menlo,Consolas,monospace; outline:0; }
   .byok input:focus { border-color:var(--accent); }
@@ -259,18 +263,37 @@ function saveRecent(item) {
   try { localStorage.setItem("cmdlens-recent", JSON.stringify(list.slice(0, 10))); } catch (e) {}
   renderRecent();
 }
+function deleteRecent(item) {
+  const list = loadRecent().filter((x) => x.input_text !== item.input_text || x.mode !== item.mode);
+  try { localStorage.setItem("cmdlens-recent", JSON.stringify(list)); } catch (e) {}
+  if (current && current.input_text === item.input_text && current.mode === item.mode) {
+    current = null;
+    resultsEl.textContent = "";
+    emptyEl.style.display = "";
+    composerSlot.appendChild(composer);
+    bottomSlot.textContent = "";
+  }
+  renderRecent();
+}
 function renderRecent() {
   const list = $("recentList");
   list.textContent = "";
   const items = loadRecent();
   if (!items.length) { list.appendChild(el("div", "muted", "No analyses yet.")); return; }
   items.forEach((item) => {
+    const row = el("div", "recent-row");
     const b = document.createElement("button");
     b.type = "button"; b.className = "recent-item";
     b.textContent = (item.mode === "explain" ? "Explain: " : "Generate: ") + item.input_text;
     b.title = item.input_text;
     b.addEventListener("click", () => showResult(item));
-    list.appendChild(b);
+    const del = el("button", "recent-del", "✕");
+    del.type = "button";
+    del.title = "Delete from recent";
+    del.setAttribute("aria-label", "Delete from recent");
+    del.addEventListener("click", (e) => { e.stopPropagation(); deleteRecent(item); });
+    row.append(b, del);
+    list.appendChild(row);
   });
 }
 
