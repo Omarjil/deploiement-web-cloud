@@ -6,7 +6,7 @@ WORKDIR /app
 RUN groupadd -r app && useradd -r -g app app
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --only-binary :all: --require-hashes -r requirements.txt
 
 COPY main.py .
 COPY static/ ./static/

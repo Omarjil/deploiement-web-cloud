@@ -48,6 +48,12 @@ Without a key the app still starts and serves the page and
 (`GROQ_API_KEY is not configured on the server`, HTTP 503) instead
 of crashing.
 
+`requirements.txt` is hash-locked (every package pinned with
+SHA256 hashes, including transitive dependencies) and the Docker
+build installs it with `--only-binary :all: --require-hashes`.
+To regenerate it after changing `requirements.in`:
+`pip-compile --generate-hashes requirements.in` (needs pip-tools).
+
 ## Deploy on Ubuntu 24.04, t3.micro (EC2)
 
 ```bash
