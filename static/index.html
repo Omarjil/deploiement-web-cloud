@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CmdLens AI — Understand any command</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  :root { --bg:#1b1a1e; --sidebar:#141316; --surface:#26252b; --surface2:#2e2d33; --border:#35343b; --text:#f4f4f5; --muted:#a1a1aa; --accent:#10b981; }
+  * { box-sizing:border-box; }
+  html,body { height:100%; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif; }
+  button { font-family:inherit; cursor:pointer; }
+  .layout { display:flex; height:100vh; overflow:hidden; }
+  .sidebar { width:260px; flex:0 0 260px; background:var(--sidebar); border-right:1px solid var(--border); display:flex; flex-direction:column; padding:16px 14px; gap:14px; }
+  .sidebar.hidden { display:none; }
+  .brand { display:flex; align-items:center; gap:9px; font-weight:700; font-size:17px; }
+  .brand svg { color:var(--accent); flex:0 0 auto; }
+  .seg { display:flex; background:var(--surface); border:1px solid var(--border); border-radius:9px; padding:3px; gap:3px; }
+  .seg button { flex:1; border:0; background:transparent; color:var(--muted); padding:7px 0; border-radius:6px; font-size:13px; font-weight:600; }
+  .seg button.active { background:var(--accent); color:#06281c; }
+  .btn { border:1px solid var(--border); background:var(--surface); color:var(--text); border-radius:9px; padding:9px 12px; font-size:13px; font-weight:600; text-align:left; }
+  .btn:hover { background:var(--surface2); }
+  .btn.primary { background:var(--accent); border-color:var(--accent); color:#06281c; text-align:center; }
+  .recent-list { display:flex; flex-direction:column; gap:2px; overflow-y:auto; max-height:220px; }
+  .recent-item { border:0; background:transparent; color:var(--muted); text-align:left; padding:7px 9px; border-radius:7px; font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .recent-item:hover { background:var(--surface); color:var(--text); }
+  .status-card { margin-top:auto; background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:11px 12px; font-size:12.5px; line-height:1.7; color:var(--muted); }
+  .status-card b { color:var(--text); font-weight:600; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; vertical-align:1px; }
+  .dot.ok { background:var(--accent); } .dot.off { background:#ef4444; }
+  .main { flex:1; display:flex; flex-direction:column; min-width:0; }
+  .topbar { display:none; align-items:center; gap:10px; padding:10px 14px; border-bottom:1px solid var(--border); }
+  .topbar button { background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:7px 10px; }
+  .scroll { flex:1; overflow-y:auto; padding:28px 20px 16px; }
+  .center { max-width:720px; margin:0 auto; }
+  #emptyState { padding-top:9vh; }
+  .empty-icon { width:52px; height:52px; border:1px solid var(--border); border-radius:14px; display:flex; align-items:center; justify-content:center; color:var(--accent); margin:34px auto 18px; background:var(--surface); }
+  h1 { text-align:center; font-size:30px; margin:0 0 26px; font-weight:700; letter-spacing:-.02em; }
+  .suggestion { display:flex; align-items:center; gap:10px; width:100%; background:transparent; border:0; border-bottom:1px solid var(--border); color:var(--muted); padding:12px 4px; font-size:14px; text-align:left; }
+  .suggestion:hover { color:var(--text); }
+  .suggestion .ico { color:var(--accent); font-family:ui-monospace,Menlo,monospace; font-size:13px; }
+  .composer { background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:10px 12px; display:flex; gap:10px; align-items:flex-end; }
+  .composer textarea { flex:1; min-width:0; background:transparent; border:0; outline:0; resize:none; color:var(--text); font-family:ui-monospace,Menlo,Consolas,monospace; font-size:14px; line-height:1.5; max-height:180px; }
+  .composer select { background:var(--surface2); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:7px 8px; font-size:12.5px; max-width:150px; }
+  .send { width:38px; height:38px; flex:0 0 38px; border-radius:50%; border:0; background:var(--accent); color:#06281c; font-size:16px; font-weight:700; }
+  .send:disabled { opacity:.5; cursor:default; }
+  .composer-row { display:flex; gap:8px; margin-top:8px; align-items:center; }
+  .composer-row .hint { color:var(--muted); font-size:11.5px; }
+  .result { background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:18px; margin-bottom:22px; }
+  .badge { display:inline-block; padding:4px 11px; border-radius:20px; font-size:12.5px; font-weight:700; }
+  .badge.safe { background:#064e3b; color:#6ee7b7; } .badge.caution { background:#78350f; color:#fcd34d; } .badge.high { background:#7f1d1d; color:#fca5a5; }
+  .warn { background:#450a0a; border:1px solid #991b1b; color:#fecaca; border-radius:10px; padding:11px 13px; font-size:13.5px; margin:12px 0; }
+  .codeblock { background:#111013; border:1px solid var(--border); border-radius:10px; padding:12px 14px; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:13.5px; white-space:pre-wrap; word-break:break-word; position:relative; margin:10px 0 4px; }
+  .copybtn { border:1px solid var(--border); background:var(--surface2); color:var(--text); border-radius:7px; padding:5px 10px; font-size:12px; }
+  .section-label { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:16px 0 2px; font-weight:700; }
+  .breakdown-row { display:flex; gap:12px; padding:9px 2px; border-bottom:1px solid var(--border); font-size:13.5px; }
+  .breakdown-row code { font-family:ui-monospace,Menlo,monospace; color:var(--accent); flex:0 0 130px; word-break:break-word; }
+  .breakdown-row span { color:var(--muted); }
+  .error-box { background:#450a0a; border:1px solid #991b1b; color:#fecaca; border-radius:10px; padding:12px 14px; font-size:13.5px; margin-bottom:22px; }
+  .spinner { width:18px; height:18px; border:2px solid var(--border); border-top-color:var(--accent); border-radius:50%; animation:spin 0.8s linear infinite; display:inline-block; vertical-align:-4px; margin-right:8px; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .muted { color:var(--muted); }
+  @media (max-width: 768px) {
+    .sidebar { display:none; }
+    .sidebar.open { display:flex; position:fixed; z-index:20; height:100vh; }
+    .topbar { display:flex; }
+    h1 { font-size:24px; }
+    .composer select { max-width:110px; }
+    .breakdown-row code { flex-basis:90px; }
+  }
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m6 9 3 3-3 3"/><path d="M12 15h5"/></svg>
+      <span>CmdLens AI</span>
+    </div>
+    <div class="seg" role="tablist">
+      <button id="modeExplain" class="active" type="button">Explain</button>
+      <button id="modeGenerate" type="button">Generate</button>
+    </div>
+    <button class="btn primary" id="newBtn" type="button">+ New analysis</button>
+    <div>
+      <div class="section-label" style="margin-top:0">Recent</div>
+      <div class="recent-list" id="recentList"></div>
+    </div>
+    <div class="status-card" id="statusCard">
+      <div><span class="dot off" id="statusDot"></span><b id="statusText">Server offline</b></div>
+      <div>OS: <span id="statOs">—</span></div>
+      <div>CPU: <span id="statCpu">—</span> &nbsp; Memory: <span id="statMem">—</span></div>
+      <div>Uptime: <span id="statUp">—</span> &nbsp; Last latency: <span id="statLat">—</span></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="topbar">
+      <button id="menuBtn" type="button">☰ Menu</button>
+      <b>CmdLens AI</b>
+    </div>
+    <div class="scroll" id="scroll">
+      <div class="center" id="content">
+        <div id="emptyState">
+          <div class="empty-icon">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m6 9 3 3-3 3"/><path d="M12 15h5"/></svg>
+          </div>
+          <h1>What command are we looking at?</h1>
+          <div id="composerSlot"></div>
+          <div id="suggestions"></div>
+        </div>
+        <div id="results"></div>
+        <div id="bottomComposerSlot"></div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+"use strict";
+const ENVIRONMENTS = ["Linux/Bash", "Docker", "AWS CLI", "Nginx/Systemd"];
+const SUGGESTIONS = [
+  { label: "Run an Nginx container", mode: "generate", env: "Docker", text: "Run an Nginx container on port 8080" },
+  { label: "Find large files", mode: "generate", env: "Linux/Bash", text: "Find large files over 100MB in the home directory" },
+  { label: "Explain a dangerous rm -rf", mode: "explain", env: "Linux/Bash", text: "rm -rf /" },
+  { label: "List EC2 instances", mode: "generate", env: "AWS CLI", text: "List all EC2 instances with their state" },
+];
+let mode = "explain";
+let busy = false;
+let current = null;
+
+const $ = (id) => document.getElementById(id);
+const sidebar = $("sidebar"), scrollEl = $("scroll"), resultsEl = $("results"),
+  emptyEl = $("emptyState"), composerSlot = $("composerSlot"), bottomSlot = $("bottomComposerSlot");
+
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined && text !== null) n.textContent = text;
+  return n;
+}
+
+const composer = el("div");
+const composerBox = el("div", "composer");
+const textarea = document.createElement("textarea");
+textarea.rows = 1;
+textarea.placeholder = "Paste a command to explain…";
+textarea.setAttribute("aria-label", "Command or description");
+const envSelect = document.createElement("select");
+ENVIRONMENTS.forEach((e) => { const o = document.createElement("option"); o.value = e; o.textContent = e; envSelect.appendChild(o); });
+const sendBtn = el("button", "send", "↑");
+sendBtn.type = "button";
+sendBtn.title = "Send";
+composerBox.append(textarea, envSelect, sendBtn);
+const composerRow = el("div", "composer-row");
+const hint = el("span", "hint", "Enter sends · Shift+Enter adds a line");
+composerRow.appendChild(hint);
+composer.append(composerBox, composerRow);
+composerSlot.appendChild(composer);
+
+function autogrow() {
+  textarea.style.height = "auto";
+  textarea.style.height = Math.min(textarea.scrollHeight, 180) + "px";
+}
+textarea.addEventListener("input", autogrow);
+textarea.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+});
+sendBtn.addEventListener("click", send);
+
+function setMode(m) {
+  mode = m;
+  $("modeExplain").classList.toggle("active", m === "explain");
+  $("modeGenerate").classList.toggle("active", m === "generate");
+  textarea.placeholder = m === "explain" ? "Paste a command to explain…" : "Describe what you want to do…";
+}
+$("modeExplain").addEventListener("click", () => setMode("explain"));
+$("modeGenerate").addEventListener("click", () => setMode("generate"));
+$("newBtn").addEventListener("click", () => {
+  resultsEl.textContent = "";
+  emptyEl.style.display = "";
+  composerSlot.appendChild(composer);
+  bottomSlot.textContent = "";
+  textarea.value = "";
+  autogrow();
+  textarea.focus();
+});
+$("menuBtn").addEventListener("click", () => {
+  if (window.innerWidth <= 768) sidebar.classList.toggle("open");
+  else sidebar.classList.toggle("hidden");
+});
+
+SUGGESTIONS.forEach((s) => {
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "suggestion";
+  const ico = el("span", "ico", "›");
+  const lab = el("span", null, s.label);
+  b.append(ico, lab);
+  b.addEventListener("click", () => {
+    setMode(s.mode);
+    envSelect.value = s.env;
+    textarea.value = s.text;
+    autogrow();
+    textarea.focus();
+  });
+  $("suggestions").appendChild(b);
+});
+
+function loadRecent() {
+  try { return JSON.parse(localStorage.getItem("cmdlens-recent") || "[]"); } catch (e) { return []; }
+}
+function saveRecent(item) {
+  const list = loadRecent().filter((x) => x.input_text !== item.input_text || x.mode !== item.mode);
+  list.unshift(item);
+  try { localStorage.setItem("cmdlens-recent", JSON.stringify(list.slice(0, 10))); } catch (e) {}
+  renderRecent();
+}
+function renderRecent() {
+  const list = $("recentList");
+  list.textContent = "";
+  const items = loadRecent();
+  if (!items.length) { list.appendChild(el("div", "muted", "No analyses yet.")); return; }
+  items.forEach((item) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "recent-item";
+    b.textContent = (item.mode === "explain" ? "Explain: " : "Generate: ") + item.input_text;
+    b.title = item.input_text;
+    b.addEventListener("click", () => showResult(item));
+    list.appendChild(b);
+  });
+}
+
+async function copyText(text, btn) {
+  let ok = false;
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    }
+  } catch (e) { ok = false; }
+  if (!ok) {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+    } catch (e) { ok = false; }
+  }
+  if (btn) {
+    const orig = btn.textContent;
+    btn.textContent = ok ? "Copied!" : "Copy failed";
+    setTimeout(() => { btn.textContent = orig; }, 1500);
+  }
+  return ok;
+}
+
+function codeBlock(text, withCopy) {
+  const wrap = el("div");
+  const pre = el("div", "codeblock", text);
+  wrap.appendChild(pre);
+  if (withCopy) {
+    const row = el("div");
+    row.style.textAlign = "right";
+    const btn = el("button", "copybtn", "Copy");
+    btn.type = "button";
+    btn.addEventListener("click", () => copyText(text, btn));
+    row.appendChild(btn);
+    wrap.appendChild(row);
+  }
+  return wrap;
+}
+
+function showResult(item) {
+  current = item;
+  emptyEl.style.display = "none";
+  resultsEl.textContent = "";
+  bottomSlot.appendChild(composer);
+
+  const card = el("div", "result");
+  const badgeClass = item.risk_level === "Safe" ? "safe" : item.risk_level === "Caution" ? "caution" : "high";
+  const badge = el("span", "badge " + badgeClass, item.risk_level);
+  card.appendChild(badge);
+  const reason = el("p", null, item.risk_reason);
+  reason.style.margin = "10px 0 0";
+  card.appendChild(reason);
+  if (item.risk_level === "High Risk") {
+    card.appendChild(el("div", "warn", "⚠ High Risk — do not run this command as-is. Review the safer preview below first."));
+  }
+  card.appendChild(el("div", "section-label", "Command"));
+  card.appendChild(codeBlock(item.command, true));
+  if (item.safer_alternative) {
+    card.appendChild(el("div", "section-label", "Safer preview"));
+    card.appendChild(codeBlock(item.safer_alternative, true));
+  }
+  card.appendChild(el("div", "section-label", "Breakdown"));
+  (item.breakdown || []).forEach((row) => {
+    const r = el("div", "breakdown-row");
+    r.appendChild(el("code", null, row.token));
+    r.appendChild(el("span", null, row.description));
+    card.appendChild(r);
+  });
+  const meta = el("div", "muted", (item.mode === "explain" ? "Explain" : "Generate") + " · " + item.environment + " · " + item.input_text);
+  meta.style.fontSize = "12px"; meta.style.marginTop = "14px";
+  card.appendChild(meta);
+  resultsEl.appendChild(card);
+  scrollEl.scrollTop = scrollEl.scrollHeight;
+}
+
+function showError(message) {
+  const box = el("div", "error-box", message);
+  resultsEl.appendChild(box);
+  emptyEl.style.display = "none";
+  bottomSlot.appendChild(composer);
+  scrollEl.scrollTop = scrollEl.scrollHeight;
+}
+
+async function send() {
+  if (busy) return;
+  const text = textarea.value.trim();
+  if (!text) { textarea.focus(); return; }
+  const env = envSelect.value;
+  busy = true; sendBtn.disabled = true;
+  emptyEl.style.display = "none";
+  bottomSlot.appendChild(composer);
+  const loading = el("div", "result");
+  loading.appendChild(el("span", "spinner"));
+  loading.appendChild(el("span", null, "Analysing…"));
+  resultsEl.appendChild(loading);
+  scrollEl.scrollTop = scrollEl.scrollHeight;
+  try {
+    const res = await fetch("/api/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ input_text: text, mode: mode, environment: env }),
+    });
+    const data = await res.json().catch(() => ({}));
+    loading.remove();
+    if (!res.ok) {
+      showError(data.error || ("Request failed (" + res.status + ")."));
+    } else {
+      const item = {
+        input_text: text, mode: mode, environment: env,
+        command: data.command, risk_level: data.risk_level, risk_reason: data.risk_reason,
+        safer_alternative: data.safer_alternative, breakdown: data.breakdown,
+        latency_ms: data.latency_ms,
+      };
+      saveRecent(item);
+      showResult(item);
+    }
+  } catch (e) {
+    loading.remove();
+    showError("Could not reach the server. Check your connection and try again.");
+  } finally {
+    busy = false; sendBtn.disabled = false;
+    textarea.value = "";
+    autogrow();
+  }
+}
+
+function fmtUptime(s) {
+  if (s === undefined || s === null) return "—";
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  if (h) return h + "h " + m + "m";
+  if (m) return m + "m " + sec + "s";
+  return sec + "s";
+}
+async function refreshStatus() {
+  try {
+    const res = await fetch("/api/health");
+    if (!res.ok) throw new Error("health failed");
+    const d = await res.json();
+    $("statusDot").className = "dot ok";
+    $("statusText").textContent = "Server online · " + d.hostname;
+    $("statOs").textContent = d.os;
+    $("statCpu").textContent = d.cpu_percent + "%";
+    $("statMem").textContent = d.memory_percent + "%";
+    $("statUp").textContent = fmtUptime(d.uptime_seconds);
+    $("statLat").textContent = d.last_latency_ms === null ? "—" : d.last_latency_ms + " ms";
+  } catch (e) {
+    $("statusDot").className = "dot off";
+    $("statusText").textContent = "Server offline";
+    $("statOs").textContent = "—"; $("statCpu").textContent = "—";
+    $("statMem").textContent = "—"; $("statUp").textContent = "—"; $("statLat").textContent = "—";
+  }
+}
+renderRecent();
+refreshStatus();
+setInterval(refreshStatus, 10000);
+autogrow();
+</script>
+</body>
+</html>
