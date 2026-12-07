@@ -25,6 +25,13 @@
   .recent-list { display:flex; flex-direction:column; gap:2px; overflow-y:auto; max-height:220px; }
   .recent-item { border:0; background:transparent; color:var(--muted); text-align:left; padding:7px 9px; border-radius:7px; font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .recent-item:hover { background:var(--surface); color:var(--text); }
+  .byok { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:11px 12px; font-size:12.5px; }
+  .byok input { width:100%; background:#111013; border:1px solid var(--border); border-radius:8px; color:var(--text); padding:8px 9px; font-size:12.5px; font-family:ui-monospace,Menlo,Consolas,monospace; outline:0; }
+  .byok input:focus { border-color:var(--accent); }
+  .byok-row { display:flex; gap:8px; margin-top:8px; }
+  .byok-row .btn { flex:1; text-align:center; padding:7px 0; }
+  .byok-hint { color:var(--muted); font-size:11.5px; line-height:1.5; margin-top:9px; }
+  .byok-status { color:var(--accent); font-weight:600; margin-top:8px; }
   .status-card { margin-top:auto; background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:11px 12px; font-size:12.5px; line-height:1.7; color:var(--muted); }
   .status-card b { color:var(--text); font-weight:600; }
   .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; vertical-align:1px; }
@@ -86,6 +93,16 @@
     <div>
       <div class="section-label" style="margin-top:0">Recent</div>
       <div class="recent-list" id="recentList"></div>
+    </div>
+    <div class="byok" id="byokBox">
+      <div class="section-label" style="margin-top:0">Groq API key (BYOK)</div>
+      <input type="password" id="byokInput" placeholder="gsk_…" autocomplete="off" spellcheck="false" aria-label="Your Groq API key">
+      <div class="byok-row">
+        <button class="btn" id="byokSave" type="button">Save</button>
+        <button class="btn" id="byokClear" type="button">Clear</button>
+      </div>
+      <div class="byok-hint">Your key stays in your browser (localStorage) and is sent with each analysis — never stored on the server. Get a free key at console.groq.com</div>
+      <div class="byok-status" id="byokStatus">No key set</div>
     </div>
     <div class="status-card" id="statusCard">
       <div><span class="dot off" id="statusDot"></span><b id="statusText">Server offline</b></div>
@@ -190,6 +207,32 @@ $("menuBtn").addEventListener("click", () => {
   if (window.innerWidth <= 768) sidebar.classList.toggle("open");
   else sidebar.classList.toggle("hidden");
 });
+
+// BYOK: the visitor's own Groq key lives only in this browser's localStorage
+// and is sent per-request in the X-Groq-API-Key header. It is never sent to
+// the server for storage and never appears in any log.
+const BYOK_KEY = "cmdlens-groq-key";
+let serverHasKey = false;
+function getByokKey() {
+  try { return localStorage.getItem(BYOK_KEY) || ""; } catch (e) { return ""; }
+}
+function updateKeyStatus() {
+  const saved = getByokKey();
+  $("byokStatus").textContent = saved ? "Using your key" : (serverHasKey ? "Using server key" : "No key set");
+}
+$("byokSave").addEventListener("click", () => {
+  const v = $("byokInput").value.trim();
+  try { if (v) localStorage.setItem(BYOK_KEY, v); } catch (e) {}
+  updateKeyStatus();
+});
+$("byokClear").addEventListener("click", () => {
+  try { localStorage.removeItem(BYOK_KEY); } catch (e) {}
+  $("byokInput").value = "";
+  updateKeyStatus();
+});
+// Prefill the (masked) input from the saved key so the visitor sees a key is set.
+$("byokInput").value = getByokKey();
+updateKeyStatus();
 
 SUGGESTIONS.forEach((s) => {
   const b = document.createElement("button");
@@ -332,9 +375,12 @@ async function send() {
   resultsEl.appendChild(loading);
   scrollEl.scrollTop = scrollEl.scrollHeight;
   try {
+    const headers = { "Content-Type": "application/json" };
+    const byok = getByokKey();
+    if (byok) headers["X-Groq-API-Key"] = byok;
     const res = await fetch("/api/analyze", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: headers,
       body: JSON.stringify({ input_text: text, mode: mode, environment: env }),
     });
     const data = await res.json().catch(() => ({}));
@@ -373,6 +419,8 @@ async function refreshStatus() {
     const res = await fetch("/api/health");
     if (!res.ok) throw new Error("health failed");
     const d = await res.json();
+    serverHasKey = !!d.groq_key_configured;
+    updateKeyStatus();
     $("statusDot").className = "dot ok";
     $("statusText").textContent = "Server online · " + d.hostname;
     $("statOs").textContent = d.os;
@@ -381,6 +429,8 @@ async function refreshStatus() {
     $("statUp").textContent = fmtUptime(d.uptime_seconds);
     $("statLat").textContent = d.last_latency_ms === null ? "—" : d.last_latency_ms + " ms";
   } catch (e) {
+    serverHasKey = false;
+    updateKeyStatus();
     $("statusDot").className = "dot off";
     $("statusText").textContent = "Server offline";
     $("statOs").textContent = "—"; $("statCpu").textContent = "—";
