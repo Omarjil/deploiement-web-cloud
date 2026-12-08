@@ -72,6 +72,17 @@
   .spinner { width:18px; height:18px; border:2px solid var(--border); border-top-color:var(--accent); border-radius:50%; animation:spin 0.8s linear infinite; display:inline-block; vertical-align:-4px; margin-right:8px; }
   @keyframes spin { to { transform:rotate(360deg); } }
   .muted { color:var(--muted); }
+  .auth-screen { position:fixed; inset:0; z-index:30; background:var(--bg); display:flex; align-items:center; justify-content:center; padding:20px; }
+  .auth-card { width:100%; max-width:360px; background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:24px; }
+  .auth-card h2 { margin:0 0 6px; font-size:20px; text-align:left; }
+  .auth-card p { color:var(--muted); font-size:13px; margin:0 0 16px; line-height:1.5; }
+  .auth-card input { width:100%; background:#111013; border:1px solid var(--border); border-radius:8px; color:var(--text); padding:10px 11px; font-size:14px; margin-bottom:10px; outline:0; }
+  .auth-card input:focus { border-color:var(--accent); }
+  .auth-card .btn { width:100%; text-align:center; padding:10px 0; }
+  .auth-toggle { background:transparent; border:0; color:var(--accent); font-size:13px; margin-top:12px; padding:0; }
+  .auth-msg { font-size:13px; margin-top:12px; line-height:1.5; min-height:18px; }
+  .auth-msg.error { color:#fca5a5; }
+  .auth-msg.ok { color:#6ee7b7; }
   @media (max-width: 768px) {
     .sidebar { display:none; }
     .sidebar.open { display:flex; position:fixed; z-index:20; height:100vh; }
@@ -83,6 +94,22 @@
 </style>
 </head>
 <body>
+<div class="auth-screen" id="authScreen" style="display:none">
+  <div class="auth-card">
+    <div class="brand" style="margin-bottom:14px">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m6 9 3 3-3 3"/><path d="M12 15h5"/></svg>
+      <span>CmdLens AI</span>
+    </div>
+    <h2 id="authTitle">Sign in</h2>
+    <p id="authSub">Sign in to explain or generate commands. Accounts are free.</p>
+    <input type="email" id="authEmail" placeholder="Email" autocomplete="email" aria-label="Email">
+    <input type="password" id="authPassword" placeholder="Password (at least 8 characters)" autocomplete="current-password" aria-label="Password">
+    <input type="text" id="authCode" placeholder="Confirmation code (from your email)" autocomplete="one-time-code" aria-label="Confirmation code" style="display:none">
+    <button class="btn primary" id="authSubmit" type="button">Sign in</button>
+    <div><button class="auth-toggle" id="authToggle" type="button">No account yet? Sign up</button></div>
+    <div class="auth-msg" id="authMsg"></div>
+  </div>
+</div>
 <div class="layout">
   <aside class="sidebar" id="sidebar">
     <div class="brand">
@@ -94,6 +121,7 @@
       <button id="modeGenerate" type="button">Generate</button>
     </div>
     <button class="btn primary" id="newBtn" type="button">+ New analysis</button>
+    <button class="btn" id="signOutBtn" type="button" style="display:none">Sign out</button>
     <div>
       <div class="section-label" style="margin-top:0">Recent</div>
       <div class="recent-list" id="recentList"></div>
@@ -237,6 +265,125 @@ $("byokClear").addEventListener("click", () => {
 // Prefill the (masked) input from the saved key so the visitor sees a key is set.
 $("byokInput").value = getByokKey();
 updateKeyStatus();
+
+// --- AWS Cognito sign-in ---
+// Tokens live only in this browser's localStorage. Every /api/analyze
+// request sends Authorization: Bearer <id_token>. Tokens are never logged.
+const AUTH_ID_KEY = "cmdlens-id-token";
+const AUTH_ACCESS_KEY = "cmdlens-access-token";
+const AUTH_REFRESH_KEY = "cmdlens-refresh-token";
+let authMode = "signin"; // signin | signup | confirm
+let authConfigured = false;
+let authChecked = false;
+let authEmail = "";
+
+function getIdToken() {
+  try { return localStorage.getItem(AUTH_ID_KEY) || ""; } catch (e) { return ""; }
+}
+function setAuthMessage(text, kind) {
+  const m = $("authMsg");
+  m.textContent = text || "";
+  m.className = "auth-msg" + (kind ? " " + kind : "");
+}
+function showAuthScreen(message, kind) {
+  $("authScreen").style.display = "flex";
+  $("signOutBtn").style.display = "none";
+  if (message !== undefined) setAuthMessage(message, kind);
+}
+function hideAuthScreen() {
+  $("authScreen").style.display = "none";
+  // Sign out only makes sense when a token is actually stored.
+  $("signOutBtn").style.display = getIdToken() ? "" : "none";
+}
+function setAuthMode(m) {
+  authMode = m;
+  const isSignup = m === "signup";
+  const isConfirm = m === "confirm";
+  $("authTitle").textContent = isConfirm ? "Confirm your email" : isSignup ? "Create an account" : "Sign in";
+  $("authSub").textContent = isConfirm
+    ? "Enter the code sent to your email."
+    : isSignup
+      ? "Create a free account to use CmdLens AI."
+      : "Sign in to explain or generate commands. Accounts are free.";
+  $("authCode").style.display = isConfirm ? "" : "none";
+  $("authPassword").style.display = isConfirm ? "none" : "";
+  $("authSubmit").textContent = isConfirm ? "Confirm" : isSignup ? "Sign up" : "Sign in";
+  $("authToggle").textContent = isConfirm
+    ? "Back to sign in"
+    : isSignup
+      ? "Already have an account? Sign in"
+      : "No account yet? Sign up";
+  setAuthMessage("");
+}
+function checkAuth() {
+  if (authChecked) return;
+  authChecked = true;
+  if (!authConfigured) { hideAuthScreen(); return; }
+  if (getIdToken()) { hideAuthScreen(); }
+  else { setAuthMode("signin"); showAuthScreen(); }
+}
+$("authToggle").addEventListener("click", () => {
+  setAuthMode(authMode === "signin" ? "signup" : "signin");
+});
+$("signOutBtn").addEventListener("click", () => {
+  try {
+    localStorage.removeItem(AUTH_ID_KEY);
+    localStorage.removeItem(AUTH_ACCESS_KEY);
+    localStorage.removeItem(AUTH_REFRESH_KEY);
+  } catch (e) {}
+  setAuthMode("signin");
+  showAuthScreen("Signed out.");
+});
+async function authRequest(path, payload) {
+  const res = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  return { ok: res.ok, status: res.status, data };
+}
+$("authSubmit").addEventListener("click", async () => {
+  const email = $("authEmail").value.trim();
+  const password = $("authPassword").value;
+  const code = $("authCode").value.trim();
+  const btn = $("authSubmit");
+  btn.disabled = true;
+  try {
+    if (authMode === "signup") {
+      const r = await authRequest("/api/auth/signup", { email, password });
+      if (!r.ok) { setAuthMessage(r.data.error || "Sign-up failed.", "error"); return; }
+      authEmail = email;
+      if (r.data.confirmed) {
+        setAuthMode("signin");
+        setAuthMessage("Account created — please sign in.", "ok");
+      } else {
+        setAuthMode("confirm");
+        setAuthMessage("Account created. Check your email for the confirmation code.", "ok");
+      }
+      return;
+    }
+    if (authMode === "confirm") {
+      const r = await authRequest("/api/auth/confirm", { email: authEmail || email, code });
+      if (!r.ok) { setAuthMessage(r.data.error || "Confirmation failed.", "error"); return; }
+      setAuthMode("signin");
+      setAuthMessage("Email confirmed — please sign in.", "ok");
+      return;
+    }
+    const r = await authRequest("/api/auth/signin", { email, password });
+    if (!r.ok) { setAuthMessage(r.data.error || "Sign-in failed.", "error"); return; }
+    try {
+      localStorage.setItem(AUTH_ID_KEY, r.data.id_token || "");
+      localStorage.setItem(AUTH_ACCESS_KEY, r.data.access_token || "");
+      localStorage.setItem(AUTH_REFRESH_KEY, r.data.refresh_token || "");
+    } catch (e) {}
+    hideAuthScreen();
+  } catch (e) {
+    setAuthMessage("Could not reach the server. Check your connection and try again.", "error");
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 SUGGESTIONS.forEach((s) => {
   const b = document.createElement("button");
@@ -401,6 +548,8 @@ async function send() {
     const headers = { "Content-Type": "application/json" };
     const byok = getByokKey();
     if (byok) headers["X-Groq-API-Key"] = byok;
+    const idToken = getIdToken();
+    if (idToken) headers["Authorization"] = "Bearer " + idToken;
     const res = await fetch("/api/analyze", {
       method: "POST",
       headers: headers,
@@ -408,6 +557,16 @@ async function send() {
     });
     const data = await res.json().catch(() => ({}));
     loading.remove();
+    if (res.status === 401) {
+      try {
+        localStorage.removeItem(AUTH_ID_KEY);
+        localStorage.removeItem(AUTH_ACCESS_KEY);
+        localStorage.removeItem(AUTH_REFRESH_KEY);
+      } catch (e) {}
+      setAuthMode("signin");
+      showAuthScreen(data.error || "Please sign in again.");
+      return;
+    }
     if (!res.ok) {
       showError(data.error || ("Request failed (" + res.status + ")."));
     } else {
@@ -444,6 +603,8 @@ async function refreshStatus() {
     const d = await res.json();
     serverHasKey = !!d.groq_key_configured;
     updateKeyStatus();
+    authConfigured = d.auth_configured === true;
+    checkAuth();
     $("statusDot").className = "dot ok";
     $("statusText").textContent = "Server online · " + d.hostname;
     $("statOs").textContent = d.os;

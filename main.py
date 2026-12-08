@@ -14,6 +14,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import httpx
+import jwt
 import psutil
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
@@ -28,6 +29,19 @@ GROQ_MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
 MAX_INPUT_CHARS = 2000
 RATE_LIMIT_PER_MINUTE = 10
 GROQ_TIMEOUT_SECONDS = 30
+
+# AWS Cognito (free tier) — sign-in for POST /api/analyze. All three are
+# required when auth is on. If any is missing, the app still starts but
+# /api/analyze returns a clear 503 saying auth is not configured.
+# The app client has NO secret, so no AWS credential is ever needed here.
+COGNITO_REGION = os.environ.get("COGNITO_REGION", "")
+COGNITO_USER_POOL_ID = os.environ.get("COGNITO_USER_POOL_ID", "")
+COGNITO_APP_CLIENT_ID = os.environ.get("COGNITO_APP_CLIENT_ID", "")
+COGNITO_ISSUER = (
+    f"https://cognito-idp.{COGNITO_REGION}.amazonaws.com/{COGNITO_USER_POOL_ID}"
+)
+COGNITO_JWKS_URL = COGNITO_ISSUER + "/.well-known/jwks.json"
+COGNITO_IDP_URL = f"https://cognito-idp.{COGNITO_REGION}.amazonaws.com/"
 
 ENVIRONMENTS = ["Linux/Bash", "Docker", "AWS CLI", "Nginx/Systemd"]
 MODES = ["explain", "generate"]
@@ -121,6 +135,109 @@ def _read_hostname() -> str:
     return socket.gethostname()
 
 
+def _cognito_configured() -> bool:
+    """True when all three Cognito settings are present."""
+    return bool(COGNITO_REGION and COGNITO_USER_POOL_ID and COGNITO_APP_CLIENT_ID)
+
+
+# Cache for the pool's public keys (JWKS), refreshed at most once an hour.
+_jwks_cache: dict = {"keys": None, "fetched_at": 0.0}
+
+
+async def _get_jwks() -> list:
+    now = time.time()
+    if _jwks_cache["keys"] is not None and now - _jwks_cache["fetched_at"] < 3600:
+        return _jwks_cache["keys"]
+    async with httpx.AsyncClient(timeout=10) as client:
+        response = await client.get(COGNITO_JWKS_URL)
+        response.raise_for_status()
+        keys = response.json().get("keys", [])
+    _jwks_cache.update({"keys": keys, "fetched_at": now})
+    return keys
+
+
+async def _verify_token(token: str):
+    """Verify a Cognito JWT (id or access token) against the pool's JWKS.
+
+    Checks the signature, issuer, expiry, token_use and audience/client_id.
+    Returns the claims dict, or None when the token is not valid.
+    The token itself is never logged.
+    """
+    try:
+        kid = jwt.get_unverified_header(token).get("kid")
+        keys = await _get_jwks()
+        jwk = next((k for k in keys if k.get("kid") == kid), None)
+        if jwk is None:
+            # Key may have rotated — fetch once more, then give up.
+            _jwks_cache["keys"] = None
+            keys = await _get_jwks()
+            jwk = next((k for k in keys if k.get("kid") == kid), None)
+            if jwk is None:
+                return None
+        key = jwt.algorithms.RSAAlgorithm.from_jwk(json.dumps(jwk))
+        claims = jwt.decode(
+            token,
+            key,
+            algorithms=["RS256"],
+            issuer=COGNITO_ISSUER,
+            options={"verify_aud": False},
+        )
+        if claims.get("token_use") not in ("id", "access"):
+            return None
+        if claims.get("token_use") == "id":
+            if claims.get("aud") != COGNITO_APP_CLIENT_ID:
+                return None
+        elif claims.get("client_id") != COGNITO_APP_CLIENT_ID:
+            return None
+        return claims
+    except Exception:
+        return None
+
+
+async def _cognito_call(target: str, payload: dict):
+    """Call the Cognito IdP JSON API directly (no boto3, no AWS credentials).
+
+    Returns (status_code, parsed_body). The app client has no secret, so
+    only the client id is sent.
+    """
+    headers = {
+        "Content-Type": "application/x-amz-json-1.1",
+        "X-Amz-Target": f"AWSCognitoIdentityProviderService.{target}",
+    }
+    async with httpx.AsyncClient(timeout=15) as client:
+        response = await client.post(COGNITO_IDP_URL, headers=headers, json=payload)
+    try:
+        data = response.json()
+    except ValueError:
+        data = {}
+    return response.status_code, data
+
+
+def _cognito_error(data: dict, default: str):
+    """Map a Cognito error body to a (status, clear message) pair."""
+    err_type = str(data.get("__type", ""))
+    message = str(data.get("message", ""))
+    if "UsernameExistsException" in err_type:
+        return 409, "An account with this email already exists. Please sign in instead."
+    if "UserNotConfirmedException" in err_type or "not confirmed" in message.lower():
+        return 403, "Your email is not confirmed yet. Enter the code we sent you."
+    if "CodeMismatchException" in err_type:
+        return 400, "That confirmation code is wrong. Please check the email and try again."
+    if "ExpiredCodeException" in err_type:
+        return 400, "That confirmation code has expired. Please sign up again to get a new one."
+    if "InvalidPasswordException" in err_type:
+        return 400, "That password does not meet the requirements. Try a longer password with upper and lower case letters and a number."
+    if "InvalidParameterException" in err_type:
+        return 400, "Please check the email and password and try again."
+    if "NotAuthorizedException" in err_type:
+        return 401, "Incorrect email or password. Please try again."
+    if "UserNotFoundException" in err_type:
+        return 401, "Incorrect email or password. Please try again."
+    if "TooManyRequestsException" in err_type or "LimitExceededException" in err_type:
+        return 429, "Too many attempts. Please wait a moment and try again."
+    return 502, default
+
+
 def _check_rate_limit(client_ip: str) -> bool:
     """True if the IP is within its 10 requests/minute budget."""
     now = time.time()
@@ -170,6 +287,120 @@ async def health():
         # Boolean only — never the key itself — so the UI can show whether
         # a server-side key is configured.
         "groq_key_configured": bool(os.environ.get("GROQ_API_KEY")),
+        # Boolean only — so the UI knows whether to show the sign-in screen.
+        "auth_configured": _cognito_configured(),
+    }
+
+
+@app.post("/api/auth/signup")
+async def auth_signup(request: Request):
+    """Create a Cognito account (email sign-in, code verification)."""
+    if not _cognito_configured():
+        return _error(503, "Sign-in is not configured on the server.")
+    try:
+        body = await request.json()
+    except Exception:
+        return _error(400, "Request body must be valid JSON.")
+    if not isinstance(body, dict):
+        return _error(400, "Request body must be a JSON object.")
+    email = body.get("email")
+    password = body.get("password")
+    if not isinstance(email, str) or "@" not in email or not email.strip():
+        return _error(400, "A valid email address is required.")
+    if not isinstance(password, str) or len(password) < 8:
+        return _error(400, "Password must be at least 8 characters long.")
+    email = email.strip()
+    try:
+        status, data = await _cognito_call("SignUp", {
+            "ClientId": COGNITO_APP_CLIENT_ID,
+            "Username": email,
+            "Password": password,
+            "UserAttributes": [{"Name": "email", "Value": email}],
+        })
+    except (httpx.RequestError, httpx.InvalidURL):
+        # InvalidURL is a plain Exception, not a RequestError — it can be
+        # raised while building the client (e.g. a malformed proxy setting).
+        return _error(502, "Could not reach the sign-in service. Please try again.")
+    if status != 200:
+        code, message = _cognito_error(data, "Sign-up failed. Please try again.")
+        return _error(code, message)
+    return {
+        "message": "Account created. Please check your email for the confirmation code.",
+        "confirmed": bool(data.get("UserConfirmed", False)),
+    }
+
+
+@app.post("/api/auth/confirm")
+async def auth_confirm(request: Request):
+    """Confirm a new account with the code sent by email."""
+    if not _cognito_configured():
+        return _error(503, "Sign-in is not configured on the server.")
+    try:
+        body = await request.json()
+    except Exception:
+        return _error(400, "Request body must be valid JSON.")
+    if not isinstance(body, dict):
+        return _error(400, "Request body must be a JSON object.")
+    email = body.get("email")
+    code = body.get("code")
+    if not isinstance(email, str) or "@" not in email or not email.strip():
+        return _error(400, "A valid email address is required.")
+    if not isinstance(code, str) or not code.strip():
+        return _error(400, "The confirmation code is required.")
+    try:
+        status, data = await _cognito_call("ConfirmSignUp", {
+            "ClientId": COGNITO_APP_CLIENT_ID,
+            "Username": email.strip(),
+            "ConfirmationCode": code.strip(),
+        })
+    except (httpx.RequestError, httpx.InvalidURL):
+        # InvalidURL is a plain Exception, not a RequestError — it can be
+        # raised while building the client (e.g. a malformed proxy setting).
+        return _error(502, "Could not reach the sign-in service. Please try again.")
+    if status != 200:
+        error_code, message = _cognito_error(data, "Confirmation failed. Please try again.")
+        return _error(error_code, message)
+    return {"message": "Email confirmed. You can now sign in."}
+
+
+@app.post("/api/auth/signin")
+async def auth_signin(request: Request):
+    """Sign in with email + password. Returns the Cognito tokens.
+
+    The tokens are returned to the browser only — they are never logged.
+    """
+    if not _cognito_configured():
+        return _error(503, "Sign-in is not configured on the server.")
+    try:
+        body = await request.json()
+    except Exception:
+        return _error(400, "Request body must be valid JSON.")
+    if not isinstance(body, dict):
+        return _error(400, "Request body must be a JSON object.")
+    email = body.get("email")
+    password = body.get("password")
+    if not isinstance(email, str) or "@" not in email or not email.strip():
+        return _error(400, "A valid email address is required.")
+    if not isinstance(password, str) or not password:
+        return _error(400, "Password is required.")
+    try:
+        status, data = await _cognito_call("InitiateAuth", {
+            "ClientId": COGNITO_APP_CLIENT_ID,
+            "AuthFlow": "USER_PASSWORD_AUTH",
+            "AuthParameters": {"USERNAME": email.strip(), "PASSWORD": password},
+        })
+    except (httpx.RequestError, httpx.InvalidURL):
+        # InvalidURL is a plain Exception, not a RequestError — it can be
+        # raised while building the client (e.g. a malformed proxy setting).
+        return _error(502, "Could not reach the sign-in service. Please try again.")
+    if status != 200:
+        code, message = _cognito_error(data, "Sign-in failed. Please try again.")
+        return _error(code, message)
+    result = data.get("AuthenticationResult", {})
+    return {
+        "id_token": result.get("IdToken"),
+        "access_token": result.get("AccessToken"),
+        "refresh_token": result.get("RefreshToken"),
     }
 
 
@@ -195,6 +426,21 @@ async def analyze(request: Request):
         return _error(400, "mode must be 'explain' or 'generate'.")
     if environment not in ENVIRONMENTS:
         return _error(400, f"environment must be one of: {', '.join(ENVIRONMENTS)}.")
+
+    # Cognito sign-in is required for every analysis. The token is verified
+    # server-side against the pool's public keys; it is never logged.
+    if not _cognito_configured():
+        return _error(
+            503,
+            "Sign-in is not configured on the server. Ask the administrator to "
+            "set COGNITO_REGION, COGNITO_USER_POOL_ID and COGNITO_APP_CLIENT_ID.",
+        )
+    auth_header = request.headers.get("authorization", "")
+    token = auth_header[7:] if auth_header.lower().startswith("bearer ") else ""
+    if not token:
+        return _error(401, "Please sign in to analyse a command.")
+    if await _verify_token(token) is None:
+        return _error(401, "Your sign-in is invalid or has expired. Please sign in again.")
 
     client_ip = request.client.host if request.client else "unknown"
     if not _check_rate_limit(client_ip):
