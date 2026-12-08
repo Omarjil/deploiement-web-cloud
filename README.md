@@ -29,8 +29,9 @@ Groq — openai/gpt-oss-120b (GROQ_MODEL env, reasoning_effort "low")
   (`rm -rf`, `mkfs`, `dd of=`, fork bomb, `curl|sh`, `chmod -R 777`,
   `terraform destroy`, `aws terminate/delete`, `docker system prune`)
   and forces "High Risk" even if the model says otherwise.
-- No database, no login, no CORS. All AI and user text is rendered
-  with `textContent`, never `innerHTML`.
+- No database, no CORS. Sign-in is AWS Cognito (free tier) — see
+  below. All AI and user text is rendered with `textContent`, never
+  `innerHTML`.
 - Copy works over plain HTTP (textarea + `execCommand("copy")` fallback).
 
 ## Run locally
@@ -72,6 +73,29 @@ configured on the server.
 - Get a free key at console.groq.com. Note the demo runs over plain
   HTTP, so the key travels unencrypted on the network — use a key you
   can revoke or regenerate afterwards.
+
+## Authentication (AWS Cognito, free tier)
+
+Every analysis requires a signed-in account. Auth is an AWS Cognito
+User Pool — the free tier covers 50,000 monthly active users, and no
+other AWS service is involved.
+
+- **Sign up:** enter your email and a password. Cognito emails you a
+  confirmation code; enter it to confirm the account.
+- **Sign in:** email + password. The app returns Cognito tokens to the
+  browser (stored in `localStorage`); every `/api/analyze` request
+  sends `Authorization: Bearer <id_token>`.
+- The server verifies each token against the pool's public keys (JWKS),
+  checking the signature, issuer, expiry, `token_use` (id or access)
+  and audience/client id. Tokens are never logged.
+- **No token / bad token** → clear JSON 401. **Sign-in not configured**
+  (env vars missing) → the app still starts, but `/api/analyze`
+  returns a clear 503. `GET /api/health` stays public.
+- Server settings (in `.env`): `COGNITO_REGION`,
+  `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID`. The app client has
+  **no secret**, so no AWS credential is ever stored in the app.
+- BYOK is unchanged: the Groq key is separate from the sign-in, and
+  still lives only in the visitor's browser.
 
 ## Deploy on Ubuntu 24.04, t3.micro (EC2)
 
