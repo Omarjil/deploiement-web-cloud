@@ -77,6 +77,14 @@
   .spinner { width:18px; height:18px; border:2px solid var(--border); border-top-color:var(--accent); border-radius:50%; animation:spin 0.8s linear infinite; display:inline-block; vertical-align:-4px; margin-right:8px; }
   @keyframes spin { to { transform:rotate(360deg); } }
   .muted { color:var(--muted); }
+  .drawer-overlay { position:fixed; inset:0; background:rgba(0,0,0,.4); opacity:0; pointer-events:none; transition:opacity .2s ease; z-index:40; }
+  .drawer-overlay.open { opacity:1; pointer-events:auto; }
+  .drawer { position:fixed; top:0; right:0; height:100%; width:340px; max-width:90vw; background:var(--sidebar); border-left:1px solid var(--border); padding:18px 16px; transform:translateX(100%); transition:transform .25s ease; z-index:41; display:flex; flex-direction:column; gap:14px; overflow-y:auto; box-shadow:-8px 0 30px rgba(0,0,0,.08); }
+  .drawer.open { transform:translateX(0); }
+  .drawer-head { display:flex; align-items:center; justify-content:space-between; }
+  .drawer-head h2 { font-size:15px; margin:0; font-weight:700; }
+  .drawer-close { border:1px solid var(--border); background:var(--surface); color:var(--text); border-radius:8px; padding:5px 10px; font-size:13px; }
+  .drawer-close:hover { background:var(--surface2); }
   .auth-screen { position:fixed; inset:0; z-index:30; background:#ffffff; display:flex; align-items:center; justify-content:center; padding:20px; }
   .auth-card { width:100%; max-width:360px; background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:24px; box-shadow:0 12px 40px rgba(0,0,0,.08); }
   .auth-card h2 { margin:0 0 6px; font-size:20px; text-align:left; color:var(--text); }
@@ -131,16 +139,7 @@
       <div class="section-label" style="margin-top:0">Recent</div>
       <div class="recent-list" id="recentList"></div>
     </div>
-    <div class="byok" id="byokBox">
-      <div class="section-label" style="margin-top:0">Groq API key (BYOK)</div>
-      <input type="password" id="byokInput" placeholder="gsk_…" autocomplete="off" spellcheck="false" aria-label="Your Groq API key">
-      <div class="byok-row">
-        <button class="btn" id="byokSave" type="button">Save</button>
-        <button class="btn" id="byokClear" type="button">Clear</button>
-      </div>
-      <div class="byok-hint">Your key stays in your browser (localStorage) and is sent with each analysis — never stored on the server. Get a free key at console.groq.com</div>
-      <div class="byok-status" id="byokStatus">No key set</div>
-    </div>
+    <button class="btn" id="settingsBtn" type="button">⚙ API key</button>
     <div class="status-card" id="statusCard">
       <div><span class="dot off" id="statusDot"></span><b id="statusText">Server offline</b></div>
       <div>OS: <span id="statOs">—</span></div>
@@ -170,6 +169,24 @@
     </div>
   </main>
 </div>
+
+<div class="drawer-overlay" id="drawerOverlay"></div>
+<aside class="drawer" id="settingsDrawer" role="dialog" aria-modal="true" aria-label="Settings">
+  <div class="drawer-head">
+    <h2>Settings</h2>
+    <button class="drawer-close" id="drawerClose" type="button" aria-label="Close settings">✕</button>
+  </div>
+  <div class="byok" id="byokBox">
+    <div class="section-label" style="margin-top:0">Groq API key (BYOK)</div>
+    <input type="password" id="byokInput" placeholder="gsk_…" autocomplete="off" spellcheck="false" aria-label="Your Groq API key">
+    <div class="byok-row">
+      <button class="btn" id="byokSave" type="button">Save</button>
+      <button class="btn" id="byokClear" type="button">Clear</button>
+    </div>
+    <div class="byok-hint">Your key stays in your browser (localStorage) and is sent with each analysis — never stored on the server. Get a free key at console.groq.com</div>
+    <div class="byok-status" id="byokStatus">No key set</div>
+  </div>
+</aside>
 
 <script>
 "use strict";
@@ -270,6 +287,22 @@ $("byokClear").addEventListener("click", () => {
 // Prefill the (masked) input from the saved key so the visitor sees a key is set.
 $("byokInput").value = getByokKey();
 updateKeyStatus();
+
+// Settings drawer (side menu) for the BYOK key.
+const settingsDrawer = $("settingsDrawer"), drawerOverlay = $("drawerOverlay");
+function openDrawer() {
+  settingsDrawer.classList.add("open");
+  drawerOverlay.classList.add("open");
+  $("byokInput").focus();
+}
+function closeDrawer() {
+  settingsDrawer.classList.remove("open");
+  drawerOverlay.classList.remove("open");
+}
+$("settingsBtn").addEventListener("click", openDrawer);
+$("drawerClose").addEventListener("click", closeDrawer);
+drawerOverlay.addEventListener("click", closeDrawer);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
 
 // --- AWS Cognito sign-in ---
 // Tokens live only in this browser's localStorage. Every /api/analyze
