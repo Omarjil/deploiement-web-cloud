@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CmdLens AI — Understand any command</title>
+<script>try{document.documentElement.setAttribute("data-theme",localStorage.getItem("cmdlens-theme")||"light");}catch(e){document.documentElement.setAttribute("data-theme","light");}</script>
 <script src="https://cdn.tailwindcss.com"></script>
 <style>
   :root { --bg:#ffffff; --sidebar:#fafafa; --surface:#ffffff; --surface2:#f4f4f5; --border:#e5e7eb; --text:#111113; --muted:#6b7280; --accent:#111111; }
@@ -96,6 +97,33 @@
   .auth-msg { font-size:13px; margin-top:12px; line-height:1.5; min-height:18px; }
   .auth-msg.error { color:#b91c1c; }
   .auth-msg.ok { color:#15803d; }
+  /* Dark mode */
+  [data-theme="dark"] { --bg:#0b0b0d; --sidebar:#101012; --surface:#161619; --surface2:#202024; --border:#2c2c31; --text:#f4f4f5; --muted:#9ca3af; --accent:#f4f4f5; }
+  [data-theme="dark"] .main,
+  [data-theme="dark"] .topbar,
+  [data-theme="dark"] .auth-screen { background:var(--bg); }
+  [data-theme="dark"] .byok input,
+  [data-theme="dark"] .auth-card input { background:#0d0d0f; }
+  [data-theme="dark"] .suggestion { background:var(--surface); color:#d4d4d8; }
+  [data-theme="dark"] .composer select { color:#d4d4d8; }
+  [data-theme="dark"] .composer textarea::placeholder { color:#6b7280; }
+  [data-theme="dark"] .codeblock { background:#0d0d0f; color:#e4e4e7; }
+  [data-theme="dark"] .seg button.active,
+  [data-theme="dark"] .btn.primary,
+  [data-theme="dark"] .send { color:#0b0b0d; }
+  [data-theme="dark"] .btn.primary:hover,
+  [data-theme="dark"] .send:hover { background:#e4e4e7; }
+  [data-theme="dark"] .badge.safe { background:#052e16; color:#86efac; }
+  [data-theme="dark"] .badge.caution { background:#451a03; color:#fcd34d; }
+  [data-theme="dark"] .badge.high { background:#450a0a; color:#fca5a5; }
+  [data-theme="dark"] .warn,
+  [data-theme="dark"] .error-box { background:#450a0a; border-color:#7f1d1d; color:#fecaca; }
+  [data-theme="dark"] .recent-del:hover { background:#450a0a; color:#fca5a5; }
+  [data-theme="dark"] .auth-msg.error { color:#fca5a5; }
+  [data-theme="dark"] .auth-msg.ok { color:#86efac; }
+  [data-theme="dark"] .result,
+  [data-theme="dark"] .composer,
+  [data-theme="dark"] .empty-icon { box-shadow:none; }
   @media (max-width: 768px) {
     .sidebar { display:none; }
     .sidebar.open { display:flex; position:fixed; z-index:20; height:100vh; }
@@ -140,6 +168,7 @@
       <div class="recent-list" id="recentList"></div>
     </div>
     <button class="btn" id="settingsBtn" type="button">⚙ API key</button>
+    <button class="btn" id="themeBtn" type="button">🌙 Dark mode</button>
     <div class="status-card" id="statusCard">
       <div><span class="dot off" id="statusDot"></span><b id="statusText">Server offline</b></div>
       <div>OS: <span id="statOs">—</span></div>
@@ -152,6 +181,7 @@
     <div class="topbar">
       <button id="menuBtn" type="button">☰ Menu</button>
       <b>CmdLens AI</b>
+      <button id="themeBtnTop" type="button" aria-label="Toggle theme" style="margin-left:auto">🌙</button>
     </div>
     <div class="scroll" id="scroll">
       <div class="center" id="content">
@@ -303,6 +333,23 @@ $("settingsBtn").addEventListener("click", openDrawer);
 $("drawerClose").addEventListener("click", closeDrawer);
 drawerOverlay.addEventListener("click", closeDrawer);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
+
+// Theme toggle (light / dark), persisted in localStorage.
+const THEME_KEY = "cmdlens-theme";
+function applyTheme(t) {
+  document.documentElement.setAttribute("data-theme", t);
+  const dark = t === "dark";
+  const sb = $("themeBtn"); if (sb) sb.textContent = dark ? "☀️ Light mode" : "🌙 Dark mode";
+  const tb = $("themeBtnTop"); if (tb) tb.textContent = dark ? "☀️" : "🌙";
+}
+function toggleTheme() {
+  const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+  try { localStorage.setItem(THEME_KEY, next); } catch (e) {}
+  applyTheme(next);
+}
+applyTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light");
+$("themeBtn").addEventListener("click", toggleTheme);
+$("themeBtnTop").addEventListener("click", toggleTheme);
 
 // --- AWS Cognito sign-in ---
 // Tokens live only in this browser's localStorage. Every /api/analyze
