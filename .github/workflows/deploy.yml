@@ -5,18 +5,52 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-ec2
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
+      - name: Check deploy secrets are configured
+        id: check
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          if [ -z "$EC2_HOST" ] || [ -z "$EC2_SSH_KEY" ]; then
+            echo "::warning title=Deploy skipped::EC2_HOST and/or EC2_SSH_KEY secret is missing. Add them in Settings > Secrets and variables > Actions to enable deployment."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Deploy secrets are present."
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Deploy over SSH
+        if: steps.check.outputs.configured == 'true'
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.EC2_HOST }}
           username: ubuntu
           key: ${{ secrets.EC2_SSH_KEY }}
           script: |
+            set -e
             cd ~/cmdlens/deploiement-web-cloud
             git pull origin main
             sudo docker compose up -d --build
             sudo docker compose ps
+            for i in 1 2 3 4 5 6; do
+              if curl -fsS http://127.0.0.1/api/health; then
+                echo
+                echo "Health check OK"
+                exit 0
+              fi
+              sleep 5
+            done
+            echo "Health check failed"
+            sudo docker compose logs --tail=50
+            exit 1
